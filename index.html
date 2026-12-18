@@ -64,6 +64,7 @@ const match=(r,q)=>{const h=Object.values(r).join(' ').toLowerCase();return q.to
 const tbl=(h,rows,nc=[])=>rows.length?`<div class=tw><table><thead><tr>${h.map((x,i)=>`<th class="${nc.includes(i)?'n':''}">${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((c,i)=>`<td class="${nc.includes(i)?'n':''}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:`<div class=empty>${t('none')}</div>`;
 let tt;function toast(m,e){const x=$('#toast');x.textContent=m;x.className='s'+(e?' e':'');clearTimeout(tt);tt=setTimeout(()=>x.className='',2600)}
 // ---- storage (shared db when available, else this device)
+const FIXED_U='adminkoya',FIXED_P='adminkoya'; // the one and only login (change here if you want another)
 let CHK={},CR=[],VIEW=0,sb=null,HASADM=true,kt,ready=false,ME={a:0,p:{}},dbr=null,OWN=false,OWNM=false,ACC={},SES=ls('sess')||'';const can=k=>ME.a||ME.p[k];
 function calcME(){const a=ACC[SES];ME=OWNM?{a:1,ok:1,p:{}}:a?{a:a.role=='admin'?1:0,ok:1,p:a.perms||{}}:{a:0,p:{}}}
 async function initSB(){sb=supabase.createClient(SB_URL,SB_KEY);
@@ -71,13 +72,13 @@ async function initSB(){sb=supabase.createClient(SB_URL,SB_KEY);
  const h=await sb.rpc('has_admin');if(h.error)throw Error(h.error.message+' (did you run setup.sql? is the key the anon public key?)');HASADM=!!h.data;
  const{data:{session}}=await sb.auth.getSession();SES='';if(session)await afterAuth(session.user.id);
  calcME();ready=true;go('home');setInterval(()=>{if(ME.ok&&!document.hidden){loadTX();loadChk();if(ME.a)loadProf()}},8000)}
-async function afterAuth(id){const{data:p}=await sb.from('profiles').select('*').eq('id',id).maybeSingle();if(!p){await sb.auth.signOut();SES='';toast(t('noacc'),1);return}ACC={};ACC[id]={name:p.username,role:p.role,perms:p.perms||{}};SES=id;calcME();if(ME.a)await loadProf();await loadTX();await loadChk()}
+async function afterAuth(id){const{data:p,error:pe}=await sb.from('profiles').select('*').eq('id',id).maybeSingle();if(!p){await sb.auth.signOut();SES='';toast(pe?pe.message:t('noacc'),1);return}ACC={};ACC[id]={name:p.username,role:p.role,perms:p.perms||{}};SES=id;calcME();if(ME.a)await loadProf();await loadTX();await loadChk()}
 async function loadProf(){const{data}=await sb.from('profiles').select('*');if(!data)return;const m={};data.forEach(p=>m[p.id]={name:p.username,role:p.role,perms:p.perms||{}});ACC=m;calcME();if(ready)live()}
 async function loadTX(){let all=[],from=0;for(;;){const{data,error}=await sb.from('tx').select('id,data').order('id').range(from,from+999);if(error||!data)return;all=all.concat(data);if(data.length<1000)break;from+=1000}TX=all.map(r=>({...r.data,id:r.id}));if(ready)live()}
 function kick(){clearTimeout(kt);kt=setTimeout(loadTX,250)}
 function fail(e){ready=true;VIEW=0;$('#nav').innerHTML='';$('#main').innerHTML=`<div class=card style="max-width:540px;margin:8vh auto"><h2>⚠️ Connection problem</h2><p><b>${esc(e&&e.message||e)}</b></p><div class=hint>1) config.js must contain your Project URL (https://xxxx.supabase.co) and the anon public key.<br>2) Run setup.sql in Supabase (SQL Editor).<br>3) Authentication → Email → turn OFF "Confirm email".</div><p><button class="btn p" onclick="location.reload()">Retry</button></p></div>`}
 async function init(){if(SB_URL||SB_KEY){try{if(!SB_URL||!SB_KEY)throw Error('config.js: both url and key are required');if(!window.supabase)throw Error('Supabase library did not load (check the internet connection or ad-blocker)');await Promise.race([initSB(),new Promise((_,r)=>setTimeout(()=>r(Error('Timeout: cannot reach Supabase. Check the URL in config.js')),12000))])}catch(e){fail(e)}return}try{const c=await claude.use('db');if(c){try{const U=await claude.use('user');OWN=!!U&&((await U.isOwner())||(await U.canEdit()))}catch(e){}dbr=c;db=c.collection('tx');let first;const w=new Promise(r=>first=r);db.onSnapshot(s=>{TX=s.docs.map(d=>({...d.data(),id:d.id}));if(ready)live()},()=>{});c.collection('users').onSnapshot(s=>{ACC={};s.docs.forEach(d=>ACC[d.id]=d.data());calcME();first();if(ready){shell();ME.ok&&can(cur)?live():go('home')}},()=>first());await Promise.race([w,new Promise(r=>setTimeout(r,6000))])}}catch(e){db=null}
- if(!db){try{TX=JSON.parse(ls('tx')||'[]')}catch(e){TX=[]}try{ACC=JSON.parse(ls('acc')||'{}')}catch(e){ACC={}}CHK=lsC();
+ if(!db){try{TX=JSON.parse(ls('tx')||'[]')}catch(e){TX=[]}ACC={local:{name:FIXED_U,role:'admin',perms:{}}};CHK=lsC();
   const keep=()=>{ls('acc',JSON.stringify(ACC));calcME();shell();ME.ok&&can(cur)?live():go('home')};
   dbr={collection:()=>({doc:id=>({async set(d){ACC[id]=d;keep()},async delete(){delete ACC[id];keep()}})})}}
  calcME();ready=true;go('home')}
@@ -85,7 +86,7 @@ const persist=()=>ls('tx',JSON.stringify(TX));
 async function save(o){const id='t'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);if(db)await db.doc(id).set(o);else{TX.push({...o,id});persist();live()}}
 async function del(id){if(db)await db.doc(id).delete();else{TX=TX.filter(r=>r.id!=id);persist();live()}}
 // ---- shell
-const NAV=[['home','🏠'],['in','📥'],['out','📤'],['bal','⚖️'],['log','📒'],['chk','✅'],['usr','👥']];
+const NAV=[['home','🏠'],['in','📥'],['out','📤'],['bal','⚖️'],['log','📒'],['chk','✅']];
 function shell(){document.documentElement.lang=L;document.documentElement.dir=L=='ku'?'rtl':'ltr';$('#ttl').textContent='📦 '+t('app');$('#lg').textContent=L=='ku'?'EN':'کوردی';{const lo=$('#lo');lo.hidden=!ME.ok;lo.textContent='⎋ '+((ACC[SES]||{}).name||'')}$('#mode').textContent=db?t('shared'):t('local');
  $('#nav').innerHTML=NAV.filter(([k])=>can(k)).map(([k,i])=>`<button class="${k==cur?'on':''}" onclick="go('${k}')"><i>${i}</i>${t(k)}</button>`).join('')}
 function setL(){L=L=='ku'?'en':'ku';ls('lang',L);go(cur)}
@@ -147,13 +148,18 @@ function tpl(k){xsave((k=='in'?'entry':'out')+'-template',k=='in'?'هاتوو':'
 // ---- accounts (username + password, roles)
 const hx=async(p,salt)=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(salt+':'+p)))].map(b=>b.toString(16).padStart(2,'0')).join(''),uid=n=>'u'+[...new TextEncoder().encode(n.trim().toLowerCase())].map(b=>b.toString(16).padStart(2,'0')).join('');
 const PK=['home','in','out','bal','log','chk','fix','edt','del','imp'],PRE={manager:PK,employee:['home','in','out','bal'],auditor:['home','bal','log','chk']},perm=a=>Object.fromEntries((a||[]).map(k=>[k,1])),nAdm=()=>Object.values(ACC).filter(a=>a.role=='admin').length;
-function login(){VIEW=0;const none=sb?!HASADM:!Object.keys(ACC).length,fn=none?'doSetup':'doLogin';$('#main').innerHTML=`<div class=card style="max-width:380px;margin:8vh auto"><h2>🔐 ${t(none?'setup':'login')}</h2>${field('lu','uname','text','autocomplete=username')}<div style="height:10px"></div>${field('lp','pw','password','autocomplete=current-password')}<p><button class="btn p" onclick="${fn}()">${t(none?'add':'login')}</button></p>${db?'':`<div class=hint>${t('localnote')}</div>`}${OWN?`<button class=btn onclick="OWNM=true;calcME();go('home')">${t('ownb')}</button>`:''}</div>`}
+function login(){VIEW=0;const none=false,fn='doLogin';$('#main').innerHTML=`<div class=card style="max-width:380px;margin:8vh auto"><h2>🔐 ${t(none?'setup':'login')}</h2>${field('lu','uname','text','autocomplete=username')}<div style="height:10px"></div>${field('lp','pw','password','autocomplete=current-password')}<p><button class="btn p" onclick="${fn}()">${t(none?'add':'login')}</button></p>${db?'':`<div class=hint>${t('localnote')}</div>`}${OWN?`<button class=btn onclick="OWNM=true;calcME();go('home')">${t('ownb')}</button>`:''}</div>`}
 async function mkAcc(n,p,role){if(sb){const c2=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}}),r=await c2.auth.signUp({email:uid(n)+'@storage.app',password:p});if(r.error)throw r.error;const id=r.data.user.id,d={name:n.trim(),role,perms:perm(PRE[role])},w=await sb.from('profiles').insert({id,username:d.name,role,perms:d.perms});if(w.error)throw w.error;ACC[id]=d;return id}
  const salt=crypto.randomUUID(),id=uid(n),d={name:n.trim(),salt,hash:await hx(p,salt),role,perms:perm(PRE[role])};await dbr.collection('users').doc(id).set(d);ACC[id]=d;return id}
 async function doSetup(){if(sb){const n=sel('lu'),p=sel('lp');if(n.trim().length<3||p.length<6||uid(n).length>60)return toast(t('weak'),1);const r=await sb.auth.signUp({email:uid(n)+'@storage.app',password:p});if(r.error)return toast(r.error.message,1);const c=await sb.rpc('claim_admin',{uname:n.trim()});if(c.error)return toast(c.error.message,1);HASADM=true;await afterAuth(r.data.user.id);return go('home')}
  const n=sel('lu'),p=sel('lp');if(n.trim().length<3||p.length<6)return toast(t('weak'),1);try{SES=await mkAcc(n,p,'admin')}catch(e){return toast('Error: '+(e.message||e.code),1)}ls('sess',SES);calcME();go('home')}
-async function doLogin(){if(sb){const{data,error}=await sb.auth.signInWithPassword({email:uid(sel('lu'))+'@storage.app',password:sel('lp')});if(error)return toast(t('badlogin'),1);await afterAuth(data.user.id);return go('home')}
- const id=uid(sel('lu')),a=ACC[id];if(!a||await hx(sel('lp'),a.salt)!=a.hash)return toast(t('badlogin'),1);SES=id;ls('sess',id);calcME();go('home')}
+async function doLogin(){const n=sel('lu').trim().toLowerCase(),p=sel('lp');if(n!=FIXED_U||p!=FIXED_P)return toast(t('badlogin'),1);
+ if(!sb){SES='local';ls('sess','local');calcME();return go('home')}
+ const em=uid(FIXED_U)+'@storage.app';let r=await sb.auth.signInWithPassword({email:em,password:FIXED_P});
+ if(r.error){const u=await sb.auth.signUp({email:em,password:FIXED_P});if(u.error)return toast(u.error.message,1);r=await sb.auth.signInWithPassword({email:em,password:FIXED_P});if(r.error)return toast(r.error.message,1)}
+ const id=r.data.user.id,q=await sb.from('profiles').select('id').eq('id',id).maybeSingle();
+ if(!q.data){const c=await sb.rpc('claim_admin',{uname:FIXED_U});if(c.error)return toast(c.error.message+' - run reset.sql in Supabase',1)}
+ await afterAuth(id);go('home')}
 function logout(){if(sb){sb.auth.signOut();ACC={};TX=[]}SES='';OWNM=false;ls('sess','');calcME();go('home')}
 async function newU(){const n=sel('nu').trim(),p=sel('np');if(n.length<3||p.length<6)return toast(t('weak'),1);if(ACC[uid(n)])return toast(t('exists'),1);try{await mkAcc(n,p,sel('nr'))}catch(e){return toast('Error: '+(e.message||e.code),1)}$('#nu').value=$('#np').value='';toast(t('saved'));live()}
 const putU=(id,d)=>sb?sb.from('profiles').update({role:d.role,perms:d.perms}).eq('id',id).then(r=>{if(r.error)toast(r.error.message,1);else{ACC[id]={...ACC[id],...d};live()}}):dbr.collection('users').doc(id).set({...ACC[id],...d});
